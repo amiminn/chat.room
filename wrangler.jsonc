@@ -1,0 +1,40 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "amiminn-room",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-06-28",
+  "compatibility_flags": ["nodejs_compat"],
+  "vars": {
+    "APP_NAME": "Amiminn Room",
+    "RATE_LIMIT_MAX_REQUESTS": "50",
+    "RATE_LIMIT_WINDOW_SECONDS": "1",
+    "RATE_LIMIT_BLOCK_SECONDS": "300",
+  },
+  "assets": {
+    "directory": "./public",
+    "run_worker_first": ["/", "/r/*", "/api/*", "/ws/*"],
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "amiminn-room-db",
+      // Replace with the real database_id from `wrangler d1 create amiminn-room-db`
+      // before deploying to production. Any placeholder works for local dev.
+      "database_id": "00000000-0000-0000-0000-000000000000",
+    },
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "CHAT_ROOMS",
+        "class_name": "ChatRoom",
+      },
+    ],
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["ChatRoom"],
+    },
+  ],
+}

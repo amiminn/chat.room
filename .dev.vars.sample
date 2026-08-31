@@ -1,0 +1,20 @@
+# Required for local guest-session cookie signing.
+SESSION_SECRET=change-me-local
+
+# Required by protected internal/admin API routes.
+SECRET_KEY=change-me
+
+# Optional rate limiter overrides for local dev.
+RATE_LIMIT_MAX_REQUESTS=50
+RATE_LIMIT_WINDOW_SECONDS=1
+RATE_LIMIT_BLOCK_SECONDS=300
+
+# Optional app override.
+APP_NAME=Amiminn Room
+
+# Production helper values used by scripts/production.ts if you also copy this into .env.
+DOMAIN=room.amiminn.com
+WORKER_NAME=amiminn-room
+DB_NAME=amiminn-room-db
+DB_ID=
+WORKERS_DEV=false

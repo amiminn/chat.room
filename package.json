@@ -2,14 +2,31 @@
   "name": "amiminn.room",
   "version": "1.0.50",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "dev": "bun run --watch src/index.ts"
+    "dev": "wrangler dev --local --port 3040",
+    "dev:remote": "bun scripts/production.ts run dev --remote --port 3040",
+    "check": "bunx tsc --noEmit",
+    "test": "bun test",
+    "typecheck": "bunx tsc --noEmit",
+    "types": "wrangler types",
+    "config:prod": "bun scripts/production.ts config",
+    "secrets:prod": "bun scripts/production.ts secrets",
+    "db:migrate": "wrangler d1 migrations apply DB --local",
+    "db:migrate:prod": "bun scripts/production.ts run d1 migrations apply DB --remote",
+    "db:list": "wrangler d1 migrations list DB --local",
+    "db:list:prod": "bun scripts/production.ts run d1 migrations list DB --remote",
+    "db:tables": "wrangler d1 execute DB --local --command \"SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name;\"",
+    "db:tables:prod": "bun scripts/production.ts run d1 execute DB --remote --command \"SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name;\"",
+    "deploy": "bun scripts/production.ts run deploy --keep-vars",
+    "deploy:dry": "bun scripts/production.ts run deploy --dry-run --keep-vars",
+    "logs": "bun scripts/production.ts run tail",
+    "whoami": "wrangler whoami"
   },
   "dependencies": {
     "elysia": "latest"
   },
   "devDependencies": {
-    "bun-types": "latest"
+    "bun-types": "latest",
+    "wrangler": "^4"
   },
   "module": "src/index.js"
 }
