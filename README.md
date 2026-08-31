@@ -1,97 +1,333 @@
 # Amiminn Room
 
-Anonymous realtime public/private chat rooms for `https://room.amiminn.com`.
+Anonymous realtime chat room on Cloudflare Workers. Open a room by code, share its URL, then chat without account registration.
 
-One Cloudflare Worker deployment serves everything:
+Production target: `https://room.amiminn.com`.
 
-- Server-rendered frontend (`/`, `/r/:roomCode`)
-- Static assets through Workers Assets (`public/`)
-- Elysia REST API (`/api/*`)
-- Realtime WebSockets via a `ChatRoom` Durable Object (`/ws/rooms/:roomCode`)
-- Persistence in Cloudflare D1 (`guest_users`, `rooms`, `messages`)
+## Features
 
-## Development
+- Create or join rooms with codes `3–64` characters: `a-z`, `0-9`, `-`, `_`.
+- Public rooms appear in activity-sorted directory. Private rooms stay unlisted, but anyone with exact URL/code can join.
+- Anonymous guest session stored in signed, HttpOnly cookie.
+- Realtime messages, online count, typing state, reconnect handling, and persisted chat history.
+- Clickable URLs in messages open in new tab with `rel="noopener noreferrer"`.
+- Room detail page: room URL copy, visibility, online count, message/participant counts, creator, created time, last activity.
+- Owner-only permanent room deletion. Deletes every persisted message and closes active room WebSockets.
+- SPA-style internal navigation: page markup swaps with `fetch` + History API; browser back/forward works without document reload.
+- Responsive chat layout: message panel scrolls internally, body does not scroll, scrollbars are transparent/hidden, mobile removes card outline.
+- Light/dark theme stored in `localStorage`.
+
+## Architecture
+
+One Cloudflare Worker serves all app parts:
+
+| Part | Implementation | Responsibility |
+| --- | --- | --- |
+| Web UI | Server-rendered HTML | Routes `/`, `/r/:roomCode`, `/r/:roomCode/info` |
+| API | Elysia | JSON endpoints under `/api/*` |
+| Realtime | `ChatRoom` Durable Object | One WebSocket room per D1 room ID |
+| Persistence | Cloudflare D1 | Guest, room, and message records |
+| Static files | Workers Assets | Files from `public/` |
+
+Key source files:
+
+| File | Responsibility |
+| --- | --- |
+| `src/index.ts` | Worker entrypoint, SSR routes, security headers |
+| `src/routes/api.route.ts` | REST API, API rate limit, room deletion |
+| `src/routes/ws.route.ts` | WebSocket upgrade and same-origin validation |
+| `src/durable/chat-room.ts` | WebSocket hibernation, presence, typing, message persistence |
+| `src/services/ui-html.service.ts` | Shared layout, SPA navigation, home/detail UI |
+| `src/services/ui-room.service.ts` | Chat client, history loading, URL linkification |
+| `migrations/0001_initial.sql` | D1 schema |
+| `scripts/production.ts` | `.env` to production Wrangler config wrapper |
+
+## Requirements
+
+- [Bun](https://bun.sh/)
+- Cloudflare account authenticated through Wrangler for remote commands
+- Cloudflare D1 database for production
+- Custom domain configured in Cloudflare when `WORKERS_DEV=false`
+
+## Local Development
+
+Install dependencies, configure local secrets, migrate local D1, then start Worker:
 
 ```bash
 bun install
 cp .dev.vars.sample .dev.vars
-bun run db:migrate      # apply D1 migrations locally
-bun run dev             # wrangler dev --local --port 3040
+bun run db:migrate
+bun run dev
 ```
 
-Open http://localhost:3040/.
+Open `http://localhost:3040`.
 
-## Deploy
+`bun run dev` runs `wrangler dev --local --port 3040`, using local D1 state under `.wrangler/`.
 
-1. Create env file from sample:
-   ```bash
-   cp .env.sample .env
-   ```
-2. Create production D1 database and set `DB_ID` in `.env` if needed:
-   ```bash
-   wrangler d1 create amiminn-room-db
-   ```
-3. Generate production config from `.env`:
-   ```bash
-   bun run config:prod
-   ```
-4. Upload secrets from `.env`:
-   ```bash
-   bun run secrets:prod
-    ```
-5. Migrate and deploy:
-   ```bash
-   bun run db:migrate:prod
-   bun run deploy
-   ```
+### Local environment
 
-## API
-
-| Method | Path | Description |
-| --- | --- | --- |
-| GET | `/api/health` | Health check |
-| GET | `/api/internal/health` | Protected health check (`x-secret-key`) |
-| GET | `/api/session` | Ensure/read guest session (cookie) |
-| GET | `/api/rooms/public` | Public room directory (max 50, most active first) |
-| POST | `/api/rooms/resolve` | Create-or-join by code (`{ code, private }`) |
-| GET | `/api/rooms/:roomCode` | Room metadata |
-| GET | `/api/rooms/:roomCode/messages` | Paginated history (`limit`, `beforeCreatedAt`, `beforeId`) |
-
-WebSocket endpoint: `wss://room.amiminn.com/ws/rooms/:roomCode` with typed JSON events
-(`chat.send`, `typing.start/stop`, `ping` → `room.ready`, `chat.message`,
-`presence.update`, `typing.update`, `error`, `pong`).
-
-## Notes
-
-- Private rooms are unlisted only; anyone with the exact code can join.
-- Room privacy is fixed at creation; resolving an existing room never changes it.
-- Guest identity is an HttpOnly HMAC-signed cookie (`SESSION_SECRET`).
-- Local development also needs `SESSION_SECRET`; use `.dev.vars.sample` as template.
-- Production config now follows `~/Work/amiminn.mail`: `.env` drives `scripts/production.ts` and generates `wrangler.production.jsonc`.
-- `RATE_LIMIT_MAX_REQUESTS`, `RATE_LIMIT_WINDOW_SECONDS`, and `RATE_LIMIT_BLOCK_SECONDS` apply to `/api/*` per IP.
-- `SECRET_KEY` protects internal/admin routes such as `/api/internal/health`; public room APIs stay public by design.
-- If `SESSION_SECRET` is empty during production secret sync, `SECRET_KEY` is reused for guest-cookie signing.
-
-## Configuration
-
-Production settings live in ignored `.env`; tracked template: `.env.sample`.
+`.dev.vars` is ignored by Git. Start from `.dev.vars.sample`:
 
 ```dotenv
-DOMAIN=room.amiminn.com
+SESSION_SECRET=change-me-local
 SECRET_KEY=change-me
-SESSION_SECRET=
+
 RATE_LIMIT_MAX_REQUESTS=50
 RATE_LIMIT_WINDOW_SECONDS=1
 RATE_LIMIT_BLOCK_SECONDS=300
+
 APP_NAME=Amiminn Room
+```
+
+`SESSION_SECRET` is required for signed guest sessions. `SECRET_KEY` protects internal API endpoints.
+
+### Remote development
+
+Run against production-style Cloudflare bindings instead of local D1:
+
+```bash
+bun run dev:remote
+```
+
+This command loads `.env`, generates `wrangler.production.jsonc`, then runs Wrangler with `--remote`.
+
+## Configuration
+
+Production settings live in ignored `.env`. Use tracked `.env.sample` as starting point:
+
+```bash
+cp .env.sample .env
+```
+
+```dotenv
+# Custom-domain hostname. No protocol, path, port, query, or credentials.
+DOMAIN=room.amiminn.com
+
+# Required secret for protected internal API routes.
+SECRET_KEY=change-me
+
+# Optional dedicated cookie-signing secret. SECRET_KEY is reused when empty.
+SESSION_SECRET=
+
+# Per-IP limiter for every /api/* route.
+RATE_LIMIT_MAX_REQUESTS=50
+RATE_LIMIT_WINDOW_SECONDS=1
+RATE_LIMIT_BLOCK_SECONDS=300
+
+APP_NAME=Amiminn Room
+
+# Cloudflare Worker and D1 deployment target.
 WORKER_NAME=amiminn-room
 DB_NAME=amiminn-room-db
+
+# Optional when DB_NAME already exists or matches wrangler.jsonc.
 DB_ID=
+
+# Disable workers.dev while custom domain is active.
 WORKERS_DEV=false
 ```
 
-Test protected route:
+Do not commit `.env`, `.dev.vars`, `wrangler.production.jsonc`, `SECRET_KEY`, or `SESSION_SECRET`.
+
+### Production config generation
+
+`scripts/production.ts` reads `.env`, validates `DOMAIN` and `WORKER_NAME`, resolves `DB_ID`, then writes ignored `wrangler.production.jsonc`.
+
+Resolution order for D1 ID:
+
+1. `DB_ID` in `.env`.
+2. Non-placeholder matching D1 binding in `wrangler.jsonc`.
+3. Existing Cloudflare D1 database matching `DB_NAME` via `wrangler d1 list --json`.
+
+Generate and inspect target config:
 
 ```bash
-curl -H "x-secret-key: $SECRET_KEY" http://localhost:3040/api/internal/health
+bun run config:prod
 ```
+
+## Database
+
+Migration `migrations/0001_initial.sql` creates:
+
+| Table | Purpose |
+| --- | --- |
+| `guest_users` | Guest IDs, generated display names, session activity |
+| `rooms` | Room code, visibility, owner guest ID, status, activity, message count |
+| `messages` | Persisted room messages, sender, body, timestamp |
+
+Room codes are unique case-insensitively. Deletion first marks room `closed`, disconnects active sockets, then deletes messages and room record. If cleanup fails, room status reopens.
+
+### Migration commands
+
+```bash
+# Local D1
+bun run db:migrate
+bun run db:list
+bun run db:tables
+
+# Production D1
+bun run db:migrate:prod
+bun run db:list:prod
+bun run db:tables:prod
+```
+
+## API
+
+All JSON responses share envelope:
+
+```ts
+// Success
+{ success: true, data: /* payload */ }
+
+// Error
+{ success: false, error: { code: string, message: string } }
+```
+
+Every `/api/*` request passes through in-memory per-IP rate limiting. Default policy accepts `50` requests per `1` second, then blocks IP for `300` seconds. Rate-limited responses return `429` and `Retry-After`.
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/api/health` | Public health check. |
+| `GET` | `/api/internal/health` | Protected health check. Needs `x-secret-key`. |
+| `GET` | `/api/session` | Ensures guest cookie and returns guest ID/display name. |
+| `GET` | `/api/rooms/public` | Up to 50 public active rooms, newest activity first. |
+| `POST` | `/api/rooms/resolve` | Creates room or joins existing matching room. |
+| `GET` | `/api/rooms/:roomCode` | Room metadata, counts, creator, current guest ownership flag. |
+| `DELETE` | `/api/rooms/:roomCode` | Owner-only permanent room and message deletion. |
+| `GET` | `/api/rooms/:roomCode/messages` | Cursor-paginated persisted message history. |
+
+### Create or join room
+
+```bash
+curl -X POST http://localhost:3040/api/rooms/resolve \
+  -H 'content-type: application/json' \
+  --data '{"code":"general","private":false}'
+```
+
+Request body:
+
+```ts
+{ code: string; private?: boolean }
+```
+
+`private` applies only during first creation. Resolving existing room never changes visibility.
+
+### Message history
+
+```text
+GET /api/rooms/:roomCode/messages?limit=50
+GET /api/rooms/:roomCode/messages?limit=50&beforeCreatedAt=1735689600000&beforeId=<message-id>
+```
+
+`limit` defaults to `50` and maxes at `100`. Cursor requires both `beforeCreatedAt` and `beforeId`. Response data includes `messages`, `limit`, `hasMore`, and `nextCursor`.
+
+### Protected health check
+
+```bash
+curl \
+  -H "x-secret-key: $SECRET_KEY" \
+  http://localhost:3040/api/internal/health
+```
+
+## WebSocket Protocol
+
+Connect after room exists:
+
+```text
+ws://localhost:3040/ws/rooms/:roomCode
+wss://room.amiminn.com/ws/rooms/:roomCode
+```
+
+WebSocket upgrade accepts only same-origin requests. Guest identity comes from signed session cookie; clients must not provide room identity headers themselves.
+
+Client events:
+
+```json
+{ "type": "ping" }
+{ "type": "typing.start" }
+{ "type": "typing.stop" }
+{ "type": "chat.send", "payload": { "clientMessageId": "optional-id", "message": "Hello" } }
+```
+
+Server events:
+
+```ts
+{ type: "room.ready", payload: { room: { code, private }, self: { id, displayName }, onlineCount } }
+{ type: "chat.message", payload: { id, clientMessageId?, roomId, sender: { id, displayName }, message, createdAt } }
+{ type: "presence.update", payload: { onlineCount } }
+{ type: "typing.update", payload: { users: Array<{ id, displayName }> } }
+{ type: "error", payload: { code, message } }
+{ type: "pong" }
+```
+
+Message rules:
+
+- Trimmed message must be non-empty and at most `2000` characters.
+- Socket payload must be JSON string no longer than `10,000` characters.
+- Each socket may send up to `15` messages per `10` seconds.
+- Successful message persists in D1 before broadcast.
+
+## Pages and Navigation
+
+| Path | Page |
+| --- | --- |
+| `/` | Join/create form and public-room directory |
+| `/r/:roomCode` | Realtime chat room |
+| `/r/:roomCode/info` | Room metadata, copy URL, owner deletion controls |
+
+Server-side rendering remains source of each page. Browser intercepts ordinary same-origin links, requests HTML with `x-room-navigation: 1`, swaps only `[data-app-root]`, runs page-specific script, and updates History API. External, modified, download, targeted, or non-HTML links keep default browser behavior.
+
+## Production Deployment
+
+Authenticate first:
+
+```bash
+bun run whoami
+```
+
+Create D1 once if `DB_NAME` does not exist:
+
+```bash
+wrangler d1 create <DB_NAME>
+```
+
+Copy returned database ID into `.env` as `DB_ID`, then deploy:
+
+```bash
+cp .env.sample .env
+# Edit DOMAIN, SECRET_KEY, WORKER_NAME, DB_NAME, and DB_ID.
+
+bun run config:prod
+bun run secrets:prod
+bun run db:migrate:prod
+bun run deploy
+```
+
+`bun run secrets:prod` uploads `SECRET_KEY` and `SESSION_SECRET`; empty `SESSION_SECRET` uses `SECRET_KEY`. `bun run deploy` regenerates production config and executes `wrangler deploy --keep-vars`.
+
+Useful production commands:
+
+```bash
+bun run deploy:dry
+bun run logs
+bun run db:list:prod
+bun run db:tables:prod
+```
+
+## Validation
+
+```bash
+bun run typecheck
+bun run test
+```
+
+Tests cover room-code parsing, secret-key matching, and API rate-limiter behavior.
+
+## Security Notes
+
+- `SESSION_SECRET` signs guest cookie with HMAC; cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` over HTTPS.
+- `SECRET_KEY` comparison uses timing-safe verification and protects `/api/internal/health`.
+- Content Security Policy, `X-Content-Type-Options`, referrer policy, permissions policy, and cross-origin opener policy apply to normal HTTP responses.
+- Private means unlisted, not access-controlled. Share private room URLs only with intended participants.
+- Room ownership stays with browser guest cookie. Clearing browser cookies loses owner delete permission.
+- API limiter is Worker-memory scoped. Use Cloudflare edge/WAF rate limiting too when global cross-isolate enforcement is required.
