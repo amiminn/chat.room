@@ -1,9 +1,9 @@
 import { DurableObject } from "cloudflare:workers";
 import { persistMessage } from "../services/room.service";
+import { getAttachmentMaxBytes } from "../services/attachment.service";
 import { isTeraBoxConfigured } from "../services/terabox.service";
 import type { Env } from "../types/env.type";
 import {
-  DEFAULT_ATTACHMENT_MAX_BYTES,
   MAX_MESSAGE_LENGTH,
   type ChatMessagePayload,
   type ClientEvent,
@@ -90,10 +90,7 @@ export class ChatRoom extends DurableObject<Env> {
           onlineCount,
           attachments: {
             enabled: isTeraBoxConfigured(this.env),
-            maxBytes:
-              Number(this.env.ATTACHMENT_MAX_BYTES) > 0
-                ? Number(this.env.ATTACHMENT_MAX_BYTES)
-                : DEFAULT_ATTACHMENT_MAX_BYTES,
+            maxBytes: getAttachmentMaxBytes(this.env),
           },
         },
       }),

@@ -68,4 +68,5 @@ export type SocketAttachment = {
 };
 
 export const MAX_MESSAGE_LENGTH = 2000;
-export const DEFAULT_ATTACHMENT_MAX_BYTES = 20 * 1024 * 1024;
+// Hard ceiling for one attachment. ATTACHMENT_MAX_BYTES may only lower it.
+export const MAX_ATTACHMENT_BYTES = 100 * 1024 * 1024;

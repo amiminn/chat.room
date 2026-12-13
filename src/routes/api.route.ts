@@ -528,6 +528,19 @@ export const createApiRoutes = (env: Env) =>
         return apiSuccess({ message });
       },
       {
+        beforeHandle: ({ request, set }) => {
+          // Cheap guard before the multipart body is buffered in memory (+1 MB form overhead).
+          const length = Number(request.headers.get("content-length"));
+
+          if (
+            Number.isFinite(length) &&
+            length > getAttachmentMaxBytes(env) + 1024 * 1024
+          ) {
+            set.status = 413;
+
+            return apiError("FILE_TOO_LARGE", "File is too large.");
+          }
+        },
         params: t.Object({ roomCode: t.String() }),
         body: t.Object({
           file: t.File(),

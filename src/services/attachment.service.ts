@@ -1,5 +1,5 @@
 import type { Env } from "../types/env.type";
-import { DEFAULT_ATTACHMENT_MAX_BYTES } from "../types/protocol.type";
+import { MAX_ATTACHMENT_BYTES } from "../types/protocol.type";
 import { createRateLimiter } from "./rate-limiter.service";
 import { TeraBoxError } from "./terabox.service";
 
@@ -19,8 +19,8 @@ export const getAttachmentMaxBytes = (env: Pick<Env, "ATTACHMENT_MAX_BYTES">) =>
   const parsed = Number(env.ATTACHMENT_MAX_BYTES);
 
   return Number.isFinite(parsed) && parsed > 0
-    ? Math.floor(parsed)
-    : DEFAULT_ATTACHMENT_MAX_BYTES;
+    ? Math.min(Math.floor(parsed), MAX_ATTACHMENT_BYTES)
+    : MAX_ATTACHMENT_BYTES;
 };
 
 export const normalizeMimeType = (value: string | undefined) => {

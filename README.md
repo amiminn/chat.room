@@ -12,7 +12,7 @@ Production target: `https://room.amiminn.com`.
 - Realtime messages, online count, typing state, reconnect handling, and persisted chat history.
 - Clickable URLs in messages open in new tab with `rel="noopener noreferrer"`.
 - Room detail page: room URL copy, visibility, online count, message/participant counts, creator, created time, last activity.
-- Optional file attachments (default max 20 MiB) stored in your TeraBox account and served through the Worker. Images render inline; other files download.
+- Optional file attachments (max 100 MiB) stored in your TeraBox account and served through the Worker. Images render inline; other files download.
 - Owner-only permanent room deletion. Deletes every persisted message and closes active room WebSockets.
 - SPA-style internal navigation: page markup swaps with `fetch` + History API; browser back/forward works without document reload.
 - Responsive chat layout: message panel scrolls internally, body does not scroll, scrollbars are transparent/hidden, mobile removes card outline.
@@ -110,7 +110,7 @@ Notes:
 - The upload server is looked up per upload (`locateupload`) because it depends on the account's region; `TERABOX_UPLOAD_URL` is only a fallback. A wrong fixed host fails with `user not exists`.
 - The `jsToken` is cached per Worker isolate and re-extracted on demand; runtime credential updates from the original tera-api were not ported.
 - Anyone who can open a room can read its attachments (same model as messages). Deleting a room also deletes its files from TeraBox (best effort, logged on failure).
-- Uploads are buffered in Worker memory; keep `ATTACHMENT_MAX_BYTES` well below the 128 MB isolate limit.
+- Hard limit is 100 MiB per file; `ATTACHMENT_MAX_BYTES` can only lower it. Uploads are buffered in Worker memory (128 MB isolate limit), and Cloudflare Free/Pro plans cap a request body at 100 MB including multipart overhead, so files close to the limit may be rejected at the edge. Lower `ATTACHMENT_MAX_BYTES` if you see this.
 
 ## Configuration
 
