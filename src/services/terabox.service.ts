@@ -400,6 +400,7 @@ export class TeraBoxClient {
         ? precreate.block_list
         : Array.from({ length: totalChunks }, (_, index) => index);
       const finalMd5s = [...md5s];
+      const uploadHost = await this.locateUploadHost(remotePath, precreate.uploadid);
 
       for (const partSeq of blocks) {
         const params = new URLSearchParams({
@@ -425,7 +426,7 @@ export class TeraBoxClient {
         );
 
         const chunkRes = await fetch(
-          `${this.uploadUrl}/rest/2.0/pcs/superfile2?${params}`,
+          `${uploadHost}/rest/2.0/pcs/superfile2?${params}`,
           {
             method: "POST",
             headers: {
@@ -469,6 +470,38 @@ export class TeraBoxClient {
 
       return toRemoteFile(created, remotePath, file.size);
     });
+  }
+
+  /**
+   * Asks TeraBox which upload server serves this account/region. The fixed
+   * TERABOX_UPLOAD_URL is only a fallback: a wrong region is rejected with
+   * "user not exists" by superfile2.
+   */
+  private async locateUploadHost(path: string, uploadId: string) {
+    try {
+      const response = await fetch(
+        `${this.session.baseUrl}/rest/2.0/pcs/file?${new URLSearchParams({
+          method: "locateupload",
+          appid: this.appId,
+          path,
+          uploadid: uploadId,
+          upload_version: "2.0",
+        })}`,
+        { headers: this.headers() },
+      );
+      const json = (await response.json()) as {
+        servers?: Array<{ server?: string }>;
+      };
+      const host = json.servers
+        ?.map((entry) => entry.server ?? "")
+        .find((server) => server.startsWith("https://"));
+
+      if (host) return host.replace(/\/+$/, "");
+    } catch {
+      // Fall through to the configured host.
+    }
+
+    return this.uploadUrl;
   }
 
   private async downloadLink(fsId: string) {

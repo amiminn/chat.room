@@ -107,6 +107,7 @@ Notes:
 
 - `ndus` is a login cookie for your account: treat it as a password. It can expire; then uploads fail with `502 ATTACHMENT_STORAGE_ERROR` until you replace it.
 - This talks to TeraBox's unofficial web endpoints, not a supported public API. They can change without notice.
+- The upload server is looked up per upload (`locateupload`) because it depends on the account's region; `TERABOX_UPLOAD_URL` is only a fallback. A wrong fixed host fails with `user not exists`.
 - The `jsToken` is cached per Worker isolate and re-extracted on demand; runtime credential updates from the original tera-api were not ported.
 - Anyone who can open a room can read its attachments (same model as messages). Deleting a room also deletes its files from TeraBox (best effort, logged on failure).
 - Uploads are buffered in Worker memory; keep `ATTACHMENT_MAX_BYTES` well below the 128 MB isolate limit.
