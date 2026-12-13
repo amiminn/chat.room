@@ -12,6 +12,7 @@ Production target: `https://room.amiminn.com`.
 - Realtime messages, online count, typing state, reconnect handling, and persisted chat history.
 - Clickable URLs in messages open in new tab with `rel="noopener noreferrer"`.
 - Room detail page: room URL copy, visibility, online count, message/participant counts, creator, created time, last activity.
+- Optional file attachments (default max 20 MiB) stored in your TeraBox account and served through the Worker. Images render inline; other files download.
 - Owner-only permanent room deletion. Deletes every persisted message and closes active room WebSockets.
 - SPA-style internal navigation: page markup swaps with `fetch` + History API; browser back/forward works without document reload.
 - Responsive chat layout: message panel scrolls internally, body does not scroll, scrollbars are transparent/hidden, mobile removes card outline.
@@ -39,7 +40,9 @@ Key source files:
 | `src/durable/chat-room.ts` | WebSocket hibernation, presence, typing, message persistence |
 | `src/services/ui-html.service.ts` | Shared layout, SPA navigation, home/detail UI |
 | `src/services/ui-room.service.ts` | Chat client, history loading, URL linkification |
-| `migrations/0001_initial.sql` | D1 schema |
+| `src/services/terabox.service.ts` | TeraBox client: session/jsToken, chunked upload, download proxy, delete |
+| `src/services/attachment.service.ts` | Attachment limits, MIME handling, upload limiter, storage error mapping |
+| `migrations/0001_initial.sql`, `0002_attachments.sql` | D1 schema |
 | `scripts/production.ts` | `.env` to production Wrangler config wrapper |
 
 ## Requirements
@@ -90,6 +93,23 @@ bun run dev:remote
 ```
 
 This command loads `.env`, generates `wrangler.production.jsonc`, then runs Wrangler with `--remote`.
+
+## File attachments (TeraBox)
+
+Attachments are optional. Files live in your TeraBox account under `/amiminn-room/<roomCode>/`; D1 stores only metadata. Without `TERABOX_NDUS` the paperclip button is hidden and attachment routes return `503 ATTACHMENTS_DISABLED`.
+
+1. Log in to TeraBox in a browser, open DevTools → Application → Cookies, copy the `ndus` cookie.
+2. Put it in `.dev.vars` (local) or `.env` (production) as `TERABOX_NDUS`. Optional values: `TERABOX_JS_TOKEN` (auto-extracted when empty), `TERABOX_BASE_URL`, `TERABOX_UPLOAD_URL`, `TERABOX_APP_ID`, `TERABOX_BROWSER_ID`, `TERABOX_BDSTOKEN`, `ATTACHMENT_MAX_BYTES`.
+3. Apply migration `0002_attachments.sql` (`bun run db:migrate` / `bun run db:migrate:prod`).
+4. Production: `bun run secrets:prod` uploads the non-empty `TERABOX_*` credentials as Worker secrets.
+
+Notes:
+
+- `ndus` is a login cookie for your account: treat it as a password. It can expire; then uploads fail with `502 ATTACHMENT_STORAGE_ERROR` until you replace it.
+- This talks to TeraBox's unofficial web endpoints, not a supported public API. They can change without notice.
+- The `jsToken` is cached per Worker isolate and re-extracted on demand; runtime credential updates from the original tera-api were not ported.
+- Anyone who can open a room can read its attachments (same model as messages). Deleting a room also deletes its files from TeraBox (best effort, logged on failure).
+- Uploads are buffered in Worker memory; keep `ATTACHMENT_MAX_BYTES` well below the 128 MB isolate limit.
 
 ## Configuration
 
@@ -147,13 +167,14 @@ bun run config:prod
 
 ## Database
 
-Migration `migrations/0001_initial.sql` creates:
+Migrations `0001_initial.sql` and `0002_attachments.sql` create:
 
 | Table | Purpose |
 | --- | --- |
 | `guest_users` | Guest IDs, generated display names, session activity |
 | `rooms` | Room code, visibility, owner guest ID, status, activity, message count |
 | `messages` | Persisted room messages, sender, body, timestamp |
+| `attachments` | One attachment per message: file name, MIME type, size, TeraBox path and file ID (`0002_attachments.sql`) |
 
 Room codes are unique case-insensitively. Deletion first marks room `closed`, disconnects active sockets, then deletes messages and room record. If cleanup fails, room status reopens.
 
@@ -195,6 +216,8 @@ Every `/api/*` request passes through in-memory per-IP rate limiting. Default po
 | `GET` | `/api/rooms/:roomCode` | Room metadata, counts, creator, current guest ownership flag. |
 | `DELETE` | `/api/rooms/:roomCode` | Owner-only permanent room and message deletion. |
 | `GET` | `/api/rooms/:roomCode/messages` | Cursor-paginated persisted message history. |
+| `POST` | `/api/rooms/:roomCode/attachments` | Multipart upload (`file`, optional `caption`). Creates a message with an attachment. 6 uploads/min per guest. |
+| `GET` | `/api/attachments/:attachmentId` | Streams the file from TeraBox; supports `Range`. Only PNG/JPEG/GIF/WebP are inline. |
 
 ### Create or join room
 
@@ -252,8 +275,8 @@ Client events:
 Server events:
 
 ```ts
-{ type: "room.ready", payload: { room: { code, private }, self: { id, displayName }, onlineCount } }
-{ type: "chat.message", payload: { id, clientMessageId?, roomId, sender: { id, displayName }, message, createdAt } }
+{ type: "room.ready", payload: { room: { code, private }, self: { id, displayName }, onlineCount, attachments: { enabled, maxBytes } } }
+{ type: "chat.message", payload: { id, clientMessageId?, roomId, sender: { id, displayName }, message, createdAt, attachment?: { id, name, mimeType, size, url } } }
 { type: "presence.update", payload: { onlineCount } }
 { type: "typing.update", payload: { users: Array<{ id, displayName }> } }
 { type: "error", payload: { code, message } }
@@ -321,7 +344,7 @@ bun run typecheck
 bun run test
 ```
 
-Tests cover room-code parsing, secret-key matching, and API rate-limiter behavior.
+Tests cover room-code parsing, secret-key matching, API rate-limiter behavior, and TeraBox path/signature/file-name helpers.
 
 ## Security Notes
 

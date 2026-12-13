@@ -19,6 +19,11 @@ const roomScript = `
   const composer = document.querySelector("[data-composer]");
   const textarea = document.querySelector("[data-composer-input]");
   const sendButton = document.querySelector("[data-composer-send]");
+  const attachInput = document.querySelector("[data-attachment-input]");
+  const attachButton = document.querySelector("[data-attachment-button]");
+  const attachChip = document.querySelector("[data-attachment-chip]");
+  const attachName = document.querySelector("[data-attachment-name]");
+  const attachClear = document.querySelector("[data-attachment-clear]");
 
   const seenIds = new Set();
   let selfId = null;
@@ -32,6 +37,9 @@ const roomScript = `
   let historyLoading = false;
   let historyInitialized = false;
   let historyCursor = null;
+  let pendingFile = null;
+  let uploading = false;
+  let attachmentLimit = 0;
 
   const timeFormatter = new Intl.DateTimeFormat(undefined, {
     hour: "2-digit",
@@ -42,7 +50,7 @@ const roomScript = `
   const setConnState = (state, label) => {
     connWrap.dataset.connState = state;
     connLabel.textContent = label;
-    sendButton.disabled = state !== "connected";
+    sendButton.disabled = state !== "connected" || uploading;
   };
 
   const showNotice = (message) => {
@@ -104,6 +112,48 @@ const roomScript = `
     }
   };
 
+  const inlineImages = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+
+  const formatSize = (bytes) => {
+    if (bytes < 1024) return bytes + " B";
+    if (bytes < 1048576) return (bytes / 1024).toFixed(1) + " KB";
+    return (bytes / 1048576).toFixed(1) + " MB";
+  };
+
+  const renderAttachment = (bubble, attachment) => {
+    if (!attachment) return;
+
+    if (inlineImages.includes(attachment.mimeType)) {
+      const link = document.createElement("a");
+      link.href = attachment.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer nofollow";
+      const image = document.createElement("img");
+      image.className = "attachment-image";
+      image.src = attachment.url;
+      image.alt = attachment.name;
+      image.loading = "lazy";
+      image.addEventListener("load", () => {
+        if (isNearBottom()) scrollToBottom();
+      });
+      link.append(image);
+      bubble.append(link);
+      return;
+    }
+
+    const row = document.createElement("div");
+    row.className = "attachment-file";
+    const link = document.createElement("a");
+    link.href = attachment.url;
+    link.setAttribute("download", attachment.name);
+    link.dataset.noRouter = "";
+    link.textContent = attachment.name;
+    const size = document.createElement("small");
+    size.textContent = formatSize(attachment.size);
+    row.append(link, size);
+    bubble.append(row);
+  };
+
   const renderMessage = (message, mode = "live") => {
     if (seenIds.has(message.id)) return false;
     seenIds.add(message.id);
@@ -122,7 +172,10 @@ const roomScript = `
 
     const bubble = document.createElement("div");
     bubble.className = "message-bubble";
-    appendLinkedText(bubble, message.message);
+    renderAttachment(bubble, message.attachment);
+    if (!message.attachment || message.message !== message.attachment.name) {
+      appendLinkedText(bubble, message.message);
+    }
 
     const time = document.createElement("p");
     time.className = "message-time";
@@ -212,6 +265,8 @@ const roomScript = `
         selfId = event.payload.self.id;
         guestLabel.textContent = "You are " + event.payload.self.displayName;
         onlineLabel.textContent = event.payload.onlineCount + " online";
+        attachmentLimit = event.payload.attachments.maxBytes;
+        attachButton.hidden = !event.payload.attachments.enabled;
         setConnState("connected", "Connected");
         reconnectAttempt = 0;
         syncHistory();
@@ -328,7 +383,58 @@ const roomScript = `
     textarea.style.height = Math.min(textarea.scrollHeight, 140) + "px";
   };
 
+  const setPendingFile = (file) => {
+    pendingFile = file;
+    attachChip.hidden = !file;
+    attachName.textContent = file ? file.name + " (" + formatSize(file.size) + ")" : "";
+    attachInput.value = "";
+  };
+
+  const sendAttachment = async () => {
+    if (uploading || !pendingFile) return;
+    const caption = textarea.value.trim();
+    if (caption.length > 2000) {
+      showNotice("Caption is too long (max 2000 characters).");
+      return;
+    }
+
+    uploading = true;
+    attachButton.disabled = true;
+    sendButton.disabled = true;
+    attachName.textContent = "Uploading " + pendingFile.name + "\u2026";
+
+    try {
+      const form = new FormData();
+      form.append("file", pendingFile);
+      if (caption) form.append("caption", caption);
+      const response = await fetch(
+        "/api/rooms/" + encodeURIComponent(roomCode) + "/attachments",
+        { method: "POST", body: form, credentials: "same-origin" },
+      );
+      const result = await response.json().catch(() => null);
+      if (!response.ok || !result?.success) {
+        throw new Error(result?.error?.message || "File could not be uploaded.");
+      }
+      renderMessage(result.data.message);
+      textarea.value = "";
+      autosize();
+      stopTyping();
+      setPendingFile(null);
+    } catch (error) {
+      attachName.textContent = pendingFile.name + " (" + formatSize(pendingFile.size) + ")";
+      showNotice(error instanceof Error ? error.message : "File could not be uploaded.");
+    } finally {
+      uploading = false;
+      attachButton.disabled = false;
+      sendButton.disabled = !socket || socket.readyState !== WebSocket.OPEN;
+    }
+  };
+
   const sendMessage = () => {
+    if (pendingFile) {
+      sendAttachment();
+      return;
+    }
     const message = textarea.value.trim();
     if (!message) return;
     if (message.length > 2000) {
@@ -374,10 +480,94 @@ const roomScript = `
     if (isNearBottom()) newMessagesButton.classList.remove("is-visible");
   });
 
+  attachButton.addEventListener("click", () => attachInput.click());
+  attachClear.addEventListener("click", () => {
+    if (!uploading) setPendingFile(null);
+  });
+  const selectFile = (file) => {
+    if (!file) return;
+    if (uploading) {
+      showNotice("Wait for the current upload to finish.");
+      return;
+    }
+    if (file.size <= 0) {
+      showNotice("File is empty (or a folder was dropped).");
+      setPendingFile(null);
+      return;
+    }
+    if (attachmentLimit && file.size > attachmentLimit) {
+      showNotice("File is too large (max " + formatSize(attachmentLimit) + ").");
+      setPendingFile(null);
+      return;
+    }
+    setPendingFile(file);
+    textarea.focus();
+  };
+
+  attachInput.addEventListener("change", () => {
+    selectFile(attachInput.files && attachInput.files[0]);
+  });
+
+  const chatCard = document.querySelector(".chat-card");
+  let dragDepth = 0;
+
+  const hasFiles = (event) =>
+    Array.from(event.dataTransfer?.types || []).includes("Files");
+
+  const setDragging = (value) => {
+    chatCard.classList.toggle("is-dragging", value);
+  };
+
+  const onDragEnter = (event) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    dragDepth += 1;
+    if (!attachButton.hidden) setDragging(true);
+  };
+
+  const onDragOver = (event) => {
+    if (!hasFiles(event)) return;
+    // Always cancel the default so a missed drop never navigates away from the chat.
+    event.preventDefault();
+    event.dataTransfer.dropEffect = attachButton.hidden ? "none" : "copy";
+  };
+
+  const onDragLeave = (event) => {
+    if (!hasFiles(event)) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) setDragging(false);
+  };
+
+  const onDrop = (event) => {
+    if (!hasFiles(event)) return;
+    event.preventDefault();
+    dragDepth = 0;
+    setDragging(false);
+    if (!chatCard.contains(event.target)) return;
+    if (attachButton.hidden) {
+      showNotice("File attachments are not available.");
+      return;
+    }
+    const files = event.dataTransfer.files;
+    if (files.length > 1) showNotice("Only one file per message. Using the first file.");
+    selectFile(files[0]);
+  };
+
+  document.addEventListener("dragenter", onDragEnter);
+  document.addEventListener("dragover", onDragOver);
+  document.addEventListener("dragleave", onDragLeave);
+  document.addEventListener("drop", onDrop);
+
   loadOlderButton.addEventListener("click", () => syncHistory(true));
   newMessagesButton.addEventListener("click", scrollToBottom);
 
-  window.RoomApp.registerCleanup(chatSocket.disconnect);
+  window.RoomApp.registerCleanup(() => {
+    document.removeEventListener("dragenter", onDragEnter);
+    document.removeEventListener("dragover", onDragOver);
+    document.removeEventListener("dragleave", onDragLeave);
+    document.removeEventListener("drop", onDrop);
+    chatSocket.disconnect();
+  });
 
   autosize();
   setConnState("connecting", "Connecting\u2026");

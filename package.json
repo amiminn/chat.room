@@ -2,7 +2,8 @@
   "name": "amiminn.room",
   "version": "1.0.50",
   "scripts": {
-    "dev": "wrangler dev --local --port 3040",
+    "dev": "bun run db:migrate && wrangler dev --local --port 3040",
+    "dev:only": "wrangler dev --local --port 3040",
     "dev:remote": "bun scripts/production.ts run dev --remote --port 3040",
     "check": "bunx tsc --noEmit",
     "test": "bun test",

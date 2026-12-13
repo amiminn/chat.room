@@ -276,6 +276,19 @@ const styles = `
   .composer{display:flex;align-items:flex-end;gap:10px;padding:12px 14px;border-top:2px solid var(--border)}
   .composer textarea{flex:1;min-height:48px;max-height:140px;padding:12px 13px;border:2px solid var(--border);border-radius:var(--radius);outline:none;background:var(--card);color:var(--ink);box-shadow:3px 3px 0 0 var(--shadow);resize:none;overflow-y:auto;scrollbar-width:none;-ms-overflow-style:none;line-height:1.45}
   .composer textarea::-webkit-scrollbar{display:none}
+  .chat-card{position:relative}
+  .chat-card.is-dragging::after{content:"Drop file to attach";position:absolute;inset:0;z-index:5;display:grid;place-items:center;border:3px dashed var(--border);border-radius:var(--radius);background:rgba(166,250,255,.88);color:#15162a;font-size:18px;font-weight:700;pointer-events:none}
+  .composer-attach{width:48px;height:48px;flex:none;background:var(--yellow);color:#15162a;border-color:#15162a}
+  .composer-attach[hidden]{display:none}
+  .composer-attach[disabled]{opacity:.55;pointer-events:none}
+  .attachment-chip{display:flex;align-items:center;gap:8px;margin:0 14px 8px;padding:6px 10px;border:2px solid var(--border);border-radius:var(--radius);background:var(--card);font-size:12px;font-weight:700}
+  .attachment-chip[hidden]{display:none}
+  .attachment-chip span{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .attachment-chip button{min-height:28px;padding:0 10px;font-size:11px;box-shadow:2px 2px 0 0 var(--shadow)}
+  .attachment-file{display:flex;align-items:center;gap:8px;margin:0 0 6px;font-weight:700;white-space:normal}
+  .attachment-file small{color:var(--muted);font-size:11px;font-weight:600;white-space:nowrap}
+  .message-item.own .attachment-file small{color:#334155}
+  .attachment-image{display:block;max-width:100%;max-height:260px;margin:0 0 6px;border:2px solid var(--border);border-radius:var(--radius);background:var(--card)}
   .composer-send{width:48px;height:48px;flex:none;border-color:#15162a;background:var(--lime);color:#15162a}
   .composer-send[disabled]{opacity:.55;pointer-events:none}
   .chat-notice{margin:10px 14px 0;padding:9px 12px;border:2px solid var(--border);border-radius:var(--radius);background:var(--danger);color:#15162a;font-size:12px;font-weight:700}
@@ -795,7 +808,15 @@ export const renderRoomPageLayout = ({
       <button class="neo-button new-messages" type="button" data-new-messages>New messages &darr;</button>
     </div>
     <p class="typing-line" data-typing-line aria-live="polite"></p>
+    <div class="attachment-chip" data-attachment-chip hidden>
+      <span data-attachment-name></span>
+      <button class="neo-button" type="button" data-attachment-clear>Remove</button>
+    </div>
     <form class="composer" data-composer>
+      <input class="sr-only" type="file" tabindex="-1" aria-hidden="true" data-attachment-input />
+      <button class="icon-button composer-attach" type="button" data-attachment-button aria-label="Attach file" hidden>
+        <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+      </button>
       <label class="sr-only" for="composer-input">Message</label>
       <textarea id="composer-input" placeholder="Message&hellip;" rows="1" maxlength="2000" data-composer-input></textarea>
       <button class="icon-button composer-send" type="submit" data-composer-send aria-label="Send message">

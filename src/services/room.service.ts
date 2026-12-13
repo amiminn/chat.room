@@ -1,5 +1,6 @@
 import type { Env } from "../types/env.type";
 import type {
+  AttachmentPayload,
   ChatMessagePayload,
   RoomInfo,
   RoomSummary,
@@ -124,6 +125,7 @@ export const deleteClosedRoomOwnedByGuest = async (
   guestId: string,
 ) => {
   const results = await db.batch([
+    db.prepare("DELETE FROM attachments WHERE room_id = ?1").bind(roomId),
     db.prepare("DELETE FROM messages WHERE room_id = ?1").bind(roomId),
     db
       .prepare(
@@ -133,7 +135,7 @@ export const deleteClosedRoomOwnedByGuest = async (
       .bind(roomId, guestId),
   ]);
 
-  return (results[1]?.meta.changes ?? 0) > 0;
+  return (results[2]?.meta.changes ?? 0) > 0;
 };
 
 export const resolveRoom = async (
@@ -205,7 +207,20 @@ export type MessageRow = {
   sender_name: string;
   body: string;
   created_at: number;
+  attachment_id: string | null;
+  attachment_name: string | null;
+  attachment_mime: string | null;
+  attachment_size: number | null;
 };
+
+export const attachmentUrl = (id: string) =>
+  `/api/attachments/${encodeURIComponent(id)}`;
+
+const messageSelect = `SELECT m.id, m.sender_id, m.sender_name, m.body, m.created_at,
+                  a.id AS attachment_id, a.file_name AS attachment_name,
+                  a.mime_type AS attachment_mime, a.size_bytes AS attachment_size
+           FROM messages m
+           LEFT JOIN attachments a ON a.message_id = m.id`;
 
 export const listRoomMessages = async (
   db: D1Database,
@@ -217,20 +232,18 @@ export const listRoomMessages = async (
   const statement = before
     ? db
         .prepare(
-          `SELECT id, sender_id, sender_name, body, created_at
-           FROM messages
-           WHERE room_id = ?1
-             AND (created_at < ?2 OR (created_at = ?2 AND id < ?3))
-           ORDER BY created_at DESC, id DESC
+          `${messageSelect}
+           WHERE m.room_id = ?1
+             AND (m.created_at < ?2 OR (m.created_at = ?2 AND m.id < ?3))
+           ORDER BY m.created_at DESC, m.id DESC
            LIMIT ?4`,
         )
         .bind(roomId, before.createdAt, before.id, queryLimit)
     : db
         .prepare(
-          `SELECT id, sender_id, sender_name, body, created_at
-           FROM messages
-           WHERE room_id = ?1
-           ORDER BY created_at DESC, id DESC
+          `${messageSelect}
+           WHERE m.room_id = ?1
+           ORDER BY m.created_at DESC, m.id DESC
            LIMIT ?2`,
         )
         .bind(roomId, queryLimit);
@@ -248,6 +261,17 @@ export const listRoomMessages = async (
     sender: { id: row.sender_id, displayName: row.sender_name },
     message: row.body,
     createdAt: row.created_at,
+    ...(row.attachment_id
+      ? {
+          attachment: {
+            id: row.attachment_id,
+            name: row.attachment_name ?? "file",
+            mimeType: row.attachment_mime ?? "application/octet-stream",
+            size: row.attachment_size ?? 0,
+            url: attachmentUrl(row.attachment_id),
+          } satisfies AttachmentPayload,
+        }
+      : {}),
   }));
 
   const oldest = messages[0];
@@ -261,6 +285,25 @@ export const listRoomMessages = async (
   };
 };
 
+export type AttachmentInput = {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  remotePath: string;
+  remoteFsId: string;
+};
+
+export type AttachmentRecord = {
+  id: string;
+  roomId: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  remotePath: string;
+  remoteFsId: string;
+};
+
 export const persistMessage = async (
   db: D1Database,
   input: {
@@ -270,8 +313,33 @@ export const persistMessage = async (
     senderName: string;
     body: string;
     createdAt: number;
+    attachment?: AttachmentInput;
   },
 ) => {
+  const attachmentStatements = input.attachment
+    ? [
+        db
+          .prepare(
+            `INSERT INTO attachments
+               (id, room_id, message_id, uploader_id, file_name, mime_type,
+                size_bytes, remote_path, remote_fs_id, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)`,
+          )
+          .bind(
+            input.attachment.id,
+            input.roomId,
+            input.id,
+            input.senderId,
+            input.attachment.fileName,
+            input.attachment.mimeType,
+            input.attachment.sizeBytes,
+            input.attachment.remotePath,
+            input.attachment.remoteFsId,
+            input.createdAt,
+          ),
+      ]
+    : [];
+
   await db.batch([
     db
       .prepare(
@@ -293,7 +361,55 @@ export const persistMessage = async (
          WHERE id = ?2`,
       )
       .bind(input.createdAt, input.roomId),
+    ...attachmentStatements,
   ]);
+};
+
+export const findAttachment = async (
+  db: D1Database,
+  id: string,
+): Promise<(AttachmentRecord & { roomCode: string }) | null> => {
+  const row = await db
+    .prepare(
+      `SELECT a.id, a.room_id, a.file_name, a.mime_type, a.size_bytes,
+              a.remote_path, a.remote_fs_id, r.code AS room_code
+       FROM attachments a
+       JOIN rooms r ON r.id = a.room_id
+       WHERE a.id = ?1 AND r.status = 'active'`,
+    )
+    .bind(id)
+    .first<{
+      id: string;
+      room_id: string;
+      file_name: string;
+      mime_type: string;
+      size_bytes: number;
+      remote_path: string;
+      remote_fs_id: string;
+      room_code: string;
+    }>();
+
+  return row
+    ? {
+        id: row.id,
+        roomId: row.room_id,
+        roomCode: row.room_code,
+        fileName: row.file_name,
+        mimeType: row.mime_type,
+        sizeBytes: row.size_bytes,
+        remotePath: row.remote_path,
+        remoteFsId: row.remote_fs_id,
+      }
+    : null;
+};
+
+export const listRoomAttachmentPaths = async (db: D1Database, roomId: string) => {
+  const result = await db
+    .prepare("SELECT remote_path FROM attachments WHERE room_id = ?1")
+    .bind(roomId)
+    .all<{ remote_path: string }>();
+
+  return (result.results ?? []).map((row) => row.remote_path);
 };
 
 export const assertDatabase = (db: D1Database | undefined) => {

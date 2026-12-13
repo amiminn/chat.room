@@ -1,8 +1,11 @@
 import { DurableObject } from "cloudflare:workers";
 import { persistMessage } from "../services/room.service";
+import { isTeraBoxConfigured } from "../services/terabox.service";
 import type { Env } from "../types/env.type";
 import {
+  DEFAULT_ATTACHMENT_MAX_BYTES,
   MAX_MESSAGE_LENGTH,
+  type ChatMessagePayload,
   type ClientEvent,
   type ServerEvent,
   type SocketAttachment,
@@ -19,6 +22,15 @@ export class ChatRoom extends DurableObject<Env> {
 
     if (request.method === "GET" && pathname === "/status") {
       return Response.json({ onlineCount: this.activeSockets().length });
+    }
+
+    if (request.method === "POST" && pathname === "/message") {
+      // Internal: the Worker persisted an attachment message and asks us to fan it out.
+      const payload = (await request.json()) as ChatMessagePayload;
+
+      this.broadcast({ type: "chat.message", payload });
+
+      return new Response(null, { status: 204 });
     }
 
     if (request.method === "DELETE" && pathname === "/room") {
@@ -76,6 +88,13 @@ export class ChatRoom extends DurableObject<Env> {
           room: { code: roomCode, private: roomPrivate },
           self: { id: guestId, displayName },
           onlineCount,
+          attachments: {
+            enabled: isTeraBoxConfigured(this.env),
+            maxBytes:
+              Number(this.env.ATTACHMENT_MAX_BYTES) > 0
+                ? Number(this.env.ATTACHMENT_MAX_BYTES)
+                : DEFAULT_ATTACHMENT_MAX_BYTES,
+          },
         },
       }),
     );

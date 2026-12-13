@@ -11,6 +11,14 @@ export type RoomInfo = {
   lastActivityAt: number;
 };
 
+export type AttachmentPayload = {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: number;
+  url: string;
+};
+
 export type ChatMessagePayload = {
   id: string;
   clientMessageId?: string;
@@ -21,6 +29,7 @@ export type ChatMessagePayload = {
   };
   message: string;
   createdAt: number;
+  attachment?: AttachmentPayload;
 };
 
 export type ClientEvent =
@@ -36,6 +45,7 @@ export type ServerEvent =
         room: { code: string; private: boolean };
         self: { id: string; displayName: string };
         onlineCount: number;
+        attachments: { enabled: boolean; maxBytes: number };
       };
     }
   | { type: "chat.message"; payload: ChatMessagePayload }
@@ -58,3 +68,4 @@ export type SocketAttachment = {
 };
 
 export const MAX_MESSAGE_LENGTH = 2000;
+export const DEFAULT_ATTACHMENT_MAX_BYTES = 20 * 1024 * 1024;

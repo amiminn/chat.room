@@ -205,6 +205,10 @@ const createProductionConfig = async () => {
     "RATE_LIMIT_MAX_REQUESTS",
     "RATE_LIMIT_WINDOW_SECONDS",
     "RATE_LIMIT_BLOCK_SECONDS",
+    "ATTACHMENT_MAX_BYTES",
+    "TERABOX_APP_ID",
+    "TERABOX_BASE_URL",
+    "TERABOX_UPLOAD_URL",
   ].reduce<Record<string, string>>((values, key) => {
     const value = env[key]?.trim();
 
@@ -270,6 +274,18 @@ const syncSecrets = async () => {
     SECRET_KEY: secretKey,
     SESSION_SECRET: env.SESSION_SECRET?.trim() || secretKey,
   };
+
+  // TeraBox session credentials are optional; attachments stay disabled without TERABOX_NDUS.
+  for (const key of [
+    "TERABOX_NDUS",
+    "TERABOX_JS_TOKEN",
+    "TERABOX_BROWSER_ID",
+    "TERABOX_BDSTOKEN",
+  ]) {
+    const value = env[key]?.trim();
+
+    if (value) secrets[key] = value;
+  }
 
   printTarget(settings);
 
